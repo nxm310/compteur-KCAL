@@ -6,6 +6,23 @@
 
 export type AiProvider = "gemini" | "openai" | "mistral";
 
+export type GeminiThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh";
+
+export const DEFAULT_GEMINI_THINKING_LEVEL: GeminiThinkingLevel = "high";
+
+export const GEMINI_THINKING_LEVELS: {
+  id: GeminiThinkingLevel;
+  label: string;
+  shortLabel: string;
+  tag: string;
+}[] = [
+  { id: "minimal", label: "Minimal", shortLabel: "Minimal", tag: "Latence minimale · Quasi sans réflexion" },
+  { id: "low", label: "Faible (Low)", shortLabel: "Faible", tag: "Ultra-rapide & économique" },
+  { id: "medium", label: "Moyen (Medium)", shortLabel: "Moyen", tag: "Équilibré & réactif" },
+  { id: "high", label: "Élevé (High)", shortLabel: "Élevé", tag: "Défaut · Recommandé pour la photo IA" },
+  { id: "xhigh", label: "Max (xHigh)", shortLabel: "xHigh", tag: "Raisonnement approfondi · Plus lent" },
+];
+
 export interface AiModelOption {
   id: string;
   label: string;
@@ -51,20 +68,17 @@ export const AI_PROVIDERS: Record<AiProvider, AiProviderMeta> = {
     id: "gemini",
     name: "Google Gemini",
     shortName: "Gemini",
-    badge: "Quota Gratuit (Free Tier)",
-    defaultModel: "gemini-3.8-flash",
+    badge: "Gemini Helium",
+    defaultModel: "gemini-helium",
     models: [
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", tag: "Recommandé · Multimodal rapide & précis", supportsVision: true },
-      { id: "gemini-4-argon", label: "Gemini 4 Argon", tag: "Puissance maximale · Raisonnement avancé", supportsVision: true },
-      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", tag: "Ultra-rapide & léger", supportsVision: true },
-      { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", tag: "Économique & haute fréquence", supportsVision: true },
+      { id: "gemini-helium", label: "Gemini Helium", tag: "Modèle multimodal unique · Niveau de réflexion réglable", supportsVision: true },
     ],
     keyStorageKey: "calo_gemini_api_key",
     modelStorageKey: "calo_gemini_model",
     keyPlaceholder: "AIzaSy...",
     keyConsoleUrl: "https://aistudio.google.com/app/apikey",
     keyConsoleName: "Google AI Studio",
-    description: "Modèles multimodaux Google AI Studio. Quota gratuit très généreux pour les particuliers.",
+    description: "Nouveau modèle Gemini Helium avec réglage du niveau de réflexion (Minimal à xHigh).",
     colorTheme: {
       badgeBg: "bg-blue-100 dark:bg-blue-900/50",
       badgeText: "text-blue-700 dark:text-blue-300",
@@ -193,11 +207,13 @@ export async function callGeminiApi({
   model,
   prompt,
   base64Image,
+  thinkingLevel = DEFAULT_GEMINI_THINKING_LEVEL,
 }: {
   apiKey: string;
   model: string;
   prompt: string;
   base64Image?: string;
+  thinkingLevel?: GeminiThinkingLevel;
 }): Promise<AiFoodResult> {
   const cleanBase64 = base64Image ? base64Image.replace(/^data:image\/\w+;base64,/, "") : null;
   const parts: any[] = [];
@@ -212,64 +228,84 @@ export async function callGeminiApi({
   }
   parts.push({ text: prompt });
 
-  const requestBody = {
+  const buildRequestBody = (includeThinking: boolean) => ({
     contents: [{ parts }],
     generationConfig: {
       responseMimeType: "application/json",
+      ...(includeThinking && thinkingLevel
+        ? { thinkingConfig: { thinkingLevel } }
+        : {}),
     },
-  };
+  });
 
   const modelsToTry = Array.from(
     new Set([
       model.trim() || AI_PROVIDERS.gemini.defaultModel,
       AI_PROVIDERS.gemini.defaultModel,
-      "gemini-4-argon",
-      "gemini-3.5-flash-lite",
-      "gemini-3.1-flash-lite",
     ])
   );
 
   let lastErrorMsg = "";
   for (const currentModel of modelsToTry) {
-    try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          currentModel
-        )}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
-        }
-      );
+    for (const includeThinking of [true, false]) {
+      try {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+            currentModel
+          )}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(buildRequestBody(includeThinking)),
+          }
+        );
 
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        const msg = errData.error?.message || `Erreur Gemini (${response.status})`;
-        if (response.status === 404 || msg.toLowerCase().includes("not found")) {
-          lastErrorMsg = msg;
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          const msg = errData.error?.message || `Erreur Gemini (${response.status})`;
+          if (
+            includeThinking &&
+            response.status === 400 &&
+            msg.toLowerCase().includes("thinking")
+          ) {
+            lastErrorMsg = msg;
+            continue;
+          }
+          if (response.status === 404 || msg.toLowerCase().includes("not found")) {
+            lastErrorMsg = msg;
+            break;
+          }
+          throw new Error(msg);
+        }
+
+        const data = await response.json();
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!text) {
+          throw new Error("L'API Gemini a retourné une réponse vide.");
+        }
+
+        const parsed = extractAndParseJson(text);
+        return normalizeAiFoodResult(parsed, "Aliment détecté (Gemini Helium)");
+      } catch (err: any) {
+        lastErrorMsg = err.message || "Erreur de connexion à Gemini";
+        if (
+          includeThinking &&
+          err.message?.toLowerCase().includes("thinking")
+        ) {
           continue;
         }
-        throw new Error(msg);
-      }
-
-      const data = await response.json();
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) {
-        throw new Error("L'API Gemini a retourné une réponse vide.");
-      }
-
-      const parsed = extractAndParseJson(text);
-      return normalizeAiFoodResult(parsed, "Aliment détecté (Gemini)");
-    } catch (err: any) {
-      lastErrorMsg = err.message || "Erreur de connexion à Gemini";
-      if (!err.message?.includes("404") && !err.message?.toLowerCase().includes("not found")) {
-        throw err;
+        if (
+          !err.message?.includes("404") &&
+          !err.message?.toLowerCase().includes("not found")
+        ) {
+          throw err;
+        }
+        break;
       }
     }
   }
 
-  throw new Error(lastErrorMsg || "Impossible de contacter l'API Gemini avec les modèles disponibles.");
+  throw new Error(lastErrorMsg || "Impossible de contacter l'API Gemini Helium.");
 }
 
 /**
@@ -419,11 +455,13 @@ export async function analyzeFoodImage({
   apiKey,
   model,
   base64Image,
+  thinkingLevel,
 }: {
   provider: AiProvider;
   apiKey: string;
   model: string;
   base64Image: string;
+  thinkingLevel?: GeminiThinkingLevel;
 }): Promise<AiFoodResult> {
   if (!apiKey || !apiKey.trim()) {
     throw new Error(`Clé API manquante pour ${AI_PROVIDERS[provider].name}.`);
@@ -436,6 +474,7 @@ export async function analyzeFoodImage({
         model,
         prompt: PROMPT_IMAGE_ANALYSIS,
         base64Image,
+        thinkingLevel,
       });
 
     case "openai":
@@ -467,11 +506,13 @@ export async function analyzeFoodText({
   apiKey,
   model,
   query,
+  thinkingLevel,
 }: {
   provider: AiProvider;
   apiKey: string;
   model: string;
   query: string;
+  thinkingLevel?: GeminiThinkingLevel;
 }): Promise<AiFoodResult> {
   if (!apiKey || !apiKey.trim()) {
     throw new Error(`Clé API manquante pour ${AI_PROVIDERS[provider].name}.`);
@@ -485,6 +526,7 @@ export async function analyzeFoodText({
         apiKey,
         model,
         prompt,
+        thinkingLevel,
       });
 
     case "openai":

@@ -80,6 +80,9 @@ import {
   AiFoodResult,
   AI_PROVIDERS,
   DEFAULT_AI_PROVIDER,
+  GeminiThinkingLevel,
+  GEMINI_THINKING_LEVELS,
+  DEFAULT_GEMINI_THINKING_LEVEL,
   analyzeFoodImage,
   analyzeFoodText,
 } from "@/services/aiService";
@@ -88,7 +91,11 @@ export const DEFAULT_GEMINI_MODEL = AI_PROVIDERS.gemini.defaultModel;
 export const GEMINI_SUGGESTED_MODELS = AI_PROVIDERS.gemini.models;
 
 const LEGACY_GEMINI_MODELS = new Set([
+  "gemini-4-argon",
+  "gemini-3.8-flash",
   "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
   "gemini-2.5-flash",
   "gemini-2.0-flash",
   "gemini-1.5-flash",
@@ -532,6 +539,11 @@ export default function App() {
     if (!saved || LEGACY_GEMINI_MODELS.has(saved)) return DEFAULT_GEMINI_MODEL;
     return saved;
   });
+  const [geminiThinkingLevel, setGeminiThinkingLevel] = useState<GeminiThinkingLevel>(() => {
+    const saved = localStorage.getItem("calo_gemini_thinking_level") as GeminiThinkingLevel;
+    if (saved && ["minimal", "low", "medium", "high", "xhigh"].includes(saved)) return saved;
+    return DEFAULT_GEMINI_THINKING_LEVEL;
+  });
 
   const [openaiApiKey, setOpenAiApiKey] = useState(() => localStorage.getItem("calo_openai_api_key") || "");
   const [openaiModel, setOpenAiModel] = useState<string>(() => {
@@ -637,6 +649,10 @@ export default function App() {
   }, [geminiModel]);
 
   useEffect(() => {
+    localStorage.setItem("calo_gemini_thinking_level", geminiThinkingLevel);
+  }, [geminiThinkingLevel]);
+
+  useEffect(() => {
     localStorage.setItem("calo_openai_api_key", openaiApiKey);
   }, [openaiApiKey]);
 
@@ -726,6 +742,7 @@ export default function App() {
           apiKey: activeKey,
           model: currentModel,
           base64Image: optimizedBase64,
+          thinkingLevel: aiProvider === "gemini" ? geminiThinkingLevel : undefined,
         });
       } else {
         // Fallback to Express backend if no local key is configured
@@ -735,8 +752,13 @@ export default function App() {
             "Content-Type": "application/json",
             "x-ai-provider": aiProvider,
             "x-ai-model": currentModel,
+            ...(aiProvider === "gemini" ? { "x-ai-thinking-level": geminiThinkingLevel } : {}),
           },
-          body: JSON.stringify({ image: optimizedBase64, model: currentModel }),
+          body: JSON.stringify({
+            image: optimizedBase64,
+            model: currentModel,
+            ...(aiProvider === "gemini" ? { thinkingLevel: geminiThinkingLevel } : {}),
+          }),
         });
 
         const data = await response.json();
@@ -785,6 +807,7 @@ export default function App() {
           apiKey: activeKey,
           model: currentModel,
           query: cleanQuery,
+          thinkingLevel: aiProvider === "gemini" ? geminiThinkingLevel : undefined,
         });
       } catch (directErr) {
         // Fallback to Express backend proxy if direct call failed
@@ -795,8 +818,13 @@ export default function App() {
             "x-ai-provider": aiProvider,
             "x-ai-api-key": activeKey,
             "x-ai-model": currentModel,
+            ...(aiProvider === "gemini" ? { "x-ai-thinking-level": geminiThinkingLevel } : {}),
           },
-          body: JSON.stringify({ query: cleanQuery, model: currentModel }),
+          body: JSON.stringify({
+            query: cleanQuery,
+            model: currentModel,
+            ...(aiProvider === "gemini" ? { thinkingLevel: geminiThinkingLevel } : {}),
+          }),
         });
         if (res.ok) {
           result = await res.json();
@@ -2100,7 +2128,9 @@ export default function App() {
                 <div className="leading-tight">
                   <span className="block font-black">Photo IA</span>
                   <span className="text-[10px] font-semibold opacity-80">
-                    {AI_PROVIDERS[aiProvider].shortName} · {getActiveModel().replace(/^gemini-/, "").replace(/-latest$/, "").replace(/-2409$/, "")}
+                    {aiProvider === "gemini"
+                      ? `Gemini Helium · ${GEMINI_THINKING_LEVELS.find(l => l.id === geminiThinkingLevel)?.shortLabel || geminiThinkingLevel}`
+                      : `${AI_PROVIDERS[aiProvider].shortName} · ${getActiveModel().replace(/-latest$/, "").replace(/-2409$/, "")}`}
                   </span>
                 </div>
               </button>
@@ -2719,7 +2749,7 @@ export default function App() {
                       </div>
 
                       {/* Raccourcis modèles suggérés */}
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className={cn("grid gap-1.5", currentMeta.models.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
                         {currentMeta.models.map((m) => {
                           const isCurrentModel = currentModel === m.id;
                           return (
@@ -2751,6 +2781,43 @@ export default function App() {
                           );
                         })}
                       </div>
+
+                      {/* Niveau de réflexion pour Gemini Helium */}
+                      {aiProvider === "gemini" && (
+                        <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-xs text-slate-500 dark:text-slate-400">
+                              Niveau de réflexion (Helium)
+                            </Label>
+                            <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full", currentMeta.colorTheme.badgeBg, currentMeta.colorTheme.badgeText)}>
+                              {GEMINI_THINKING_LEVELS.find(l => l.id === geminiThinkingLevel)?.label || geminiThinkingLevel}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-5 gap-1">
+                            {GEMINI_THINKING_LEVELS.map((lvl) => {
+                              const isActive = geminiThinkingLevel === lvl.id;
+                              return (
+                                <button
+                                  key={lvl.id}
+                                  type="button"
+                                  onClick={() => setGeminiThinkingLevel(lvl.id)}
+                                  className={cn(
+                                    "py-1.5 px-1 rounded-xl border text-[10px] font-bold transition-all text-center",
+                                    isActive
+                                      ? cn("shadow-xs", currentMeta.colorTheme.border, currentMeta.colorTheme.activeBg, currentMeta.colorTheme.text)
+                                      : "border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800"
+                                  )}
+                                >
+                                  {lvl.shortLabel}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="text-[10px] text-slate-400 leading-tight">
+                            {GEMINI_THINKING_LEVELS.find(l => l.id === geminiThinkingLevel)?.tag}
+                          </p>
+                        </div>
+                      )}
 
                       {/* Saisie manuelle d'un nom de modèle personnalisé */}
                       <div className="space-y-1 pt-1">
@@ -4456,7 +4523,7 @@ export default function App() {
                             {currentModel}
                           </span>
                         </div>
-                        <div className="grid grid-cols-2 gap-1.5">
+                        <div className={cn("grid gap-1.5", pMeta.models.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
                           {pMeta.models.map((m) => (
                             <button
                               key={m.id}
@@ -4478,6 +4545,33 @@ export default function App() {
                             </button>
                           ))}
                         </div>
+                        {aiProvider === "gemini" && (
+                          <div className="space-y-1.5 pt-2">
+                            <div className="flex items-center justify-between">
+                              <Label className="text-[11px] font-bold text-slate-500">Niveau de réflexion</Label>
+                              <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full", pMeta.colorTheme.badgeBg, pMeta.colorTheme.badgeText)}>
+                                {GEMINI_THINKING_LEVELS.find(l => l.id === geminiThinkingLevel)?.label || geminiThinkingLevel}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1">
+                              {GEMINI_THINKING_LEVELS.map((lvl) => (
+                                <button
+                                  key={lvl.id}
+                                  type="button"
+                                  onClick={() => setGeminiThinkingLevel(lvl.id)}
+                                  className={cn(
+                                    "py-1.5 px-1 rounded-xl border text-[10px] font-bold transition-all",
+                                    geminiThinkingLevel === lvl.id
+                                      ? cn(pMeta.colorTheme.border, pMeta.colorTheme.activeBg, pMeta.colorTheme.text)
+                                      : "border-slate-200 text-slate-500 bg-white"
+                                  )}
+                                >
+                                  {lvl.shortLabel}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       <Button 
@@ -4506,7 +4600,9 @@ export default function App() {
                       <Cpu className="w-3.5 h-3.5 text-violet-600" />
                       <span className="text-[11px] text-slate-500">Moteur IA :</span>
                       <span className="font-bold text-violet-900 text-[11px]">
-                        {AI_PROVIDERS[aiProvider].shortName} ({getActiveModel()})
+                        {aiProvider === "gemini"
+                          ? `Gemini Helium · ${GEMINI_THINKING_LEVELS.find(l => l.id === geminiThinkingLevel)?.shortLabel || geminiThinkingLevel}`
+                          : `${AI_PROVIDERS[aiProvider].shortName} (${getActiveModel()})`}
                       </span>
                     </div>
                     <button

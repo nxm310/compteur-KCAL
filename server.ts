@@ -5,7 +5,7 @@ import fs from "fs";
 import { fileURLToPath } from "url";
 import "dotenv/config";
 import { GoogleGenAI } from "@google/genai";
-import { analyzeFoodImage, analyzeFoodText, AiProvider, AI_PROVIDERS } from "./services/aiService.js";
+import { analyzeFoodImage, analyzeFoodText, AiProvider, AI_PROVIDERS, GeminiThinkingLevel } from "./services/aiService.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -157,6 +157,11 @@ async function startServer() {
       (typeof customModelHeader === "string" && customModelHeader.trim()) ||
       (typeof reqModel === "string" && reqModel.trim()) ||
       "";
+    const rawThinking = (req.headers["x-ai-thinking-level"] as string || req.body.thinkingLevel || "").toLowerCase();
+    const thinkingLevel: GeminiThinkingLevel | undefined =
+      ["minimal", "low", "medium", "high", "xhigh"].includes(rawThinking)
+        ? (rawThinking as GeminiThinkingLevel)
+        : undefined;
 
     try {
       const result = await analyzeFoodImage({
@@ -164,6 +169,7 @@ async function startServer() {
         apiKey,
         model: preferredModel,
         base64Image: image,
+        thinkingLevel,
       });
       res.json(result);
     } catch (error: any) {
@@ -215,6 +221,11 @@ async function startServer() {
       (typeof customModelHeader === "string" && customModelHeader.trim()) ||
       (typeof reqModel === "string" && reqModel.trim()) ||
       "";
+    const rawThinking = (req.headers["x-ai-thinking-level"] as string || req.body.thinkingLevel || "").toLowerCase();
+    const thinkingLevel: GeminiThinkingLevel | undefined =
+      ["minimal", "low", "medium", "high", "xhigh"].includes(rawThinking)
+        ? (rawThinking as GeminiThinkingLevel)
+        : undefined;
 
     try {
       const result = await analyzeFoodText({
@@ -222,6 +233,7 @@ async function startServer() {
         apiKey,
         model: preferredModel,
         query,
+        thinkingLevel,
       });
       res.json(result);
     } catch (error: any) {
